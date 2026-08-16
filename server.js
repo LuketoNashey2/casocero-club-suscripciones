@@ -2,8 +2,12 @@
 // Servidor que conecta el botón "Suscribirme" con Mercado Pago (Suscripciones).
 //
 // Qué hace:
-//  1. GET /suscribirse   → crea una suscripción en Mercado Pago y redirige al
-//     cliente al checkout de MP para que autorice el cobro recurrente.
+//  1. GET /suscribirse          → muestra una pantalla mínima pidiendo el
+//     mail (Mercado Pago exige el mail del suscriptor en el momento de
+//     crear la suscripción, no lo pide él solo en su propio checkout).
+//     GET /suscribirse/iniciar  → con ese mail, crea la suscripción en
+//     Mercado Pago y redirige al cliente a su checkout para autorizar el
+//     cobro recurrente.
 //  2. POST /webhook/mercadopago → Mercado Pago avisa acá cada vez que la
 //     suscripción cambia de estado (autorizada, pausada, cancelada) o cobra
 //     una cuota. Por ahora solo lo registramos en los logs (no hace falta
@@ -41,9 +45,52 @@ const app = express();
 app.use(express.json());
 
 // ---------------------------------------------------------------------------
-// 1) Crear la suscripción y mandar al cliente al checkout de Mercado Pago
+// 1a) Pantalla mínima pidiendo el mail antes de ir a Mercado Pago
 // ---------------------------------------------------------------------------
-app.get('/suscribirse', async (req, res) => {
+app.get('/suscribirse', (req, res) => {
+  const error = req.query.error === '1';
+  res.set('Content-Type', 'text/html; charset=utf-8').send(`<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Club de Investigadores — Suscribirme</title>
+<style>
+  body { background:#141110; color:#f4e8cf; font-family: -apple-system, Helvetica, Arial, sans-serif;
+    min-height:100vh; margin:0; display:flex; align-items:center; justify-content:center; padding:24px; }
+  .box { max-width:420px; width:100%; background:#1c1815; border:1px solid #3a352f; border-radius:14px; padding:36px 30px; }
+  h1 { color:#ffd477; font-size:19px; margin:0 0 8px; }
+  p { color:#8c8478; font-size:13px; line-height:1.5; margin:0 0 22px; }
+  input { width:100%; box-sizing:border-box; background:#141110; border:1px solid #3a352f; border-radius:8px;
+    padding:13px 16px; color:#f4e8cf; font-size:14px; margin-bottom:14px; }
+  button { width:100%; background:#9e2226; color:#f4e8cf; font-weight:800; font-size:13.5px; letter-spacing:0.5px;
+    padding:14px; border:none; border-radius:8px; cursor:pointer; }
+  .error { color:#e88; font-size:12.5px; margin:-8px 0 14px; }
+</style>
+</head>
+<body>
+  <div class="box">
+    <h1>Club de Investigadores</h1>
+    <p>Ingresá tu mail para continuar con la suscripción de $${SUBSCRIPTION_PRICE}/mes en Mercado Pago.</p>
+    ${error ? '<p class="error">No pudimos procesar ese mail. Revisalo e intentá de nuevo.</p>' : ''}
+    <form action="/suscribirse/iniciar" method="GET">
+      <input type="email" name="email" placeholder="tu@email.com" required>
+      <button type="submit">CONTINUAR A MERCADO PAGO</button>
+    </form>
+  </div>
+</body>
+</html>`);
+});
+
+// ---------------------------------------------------------------------------
+// 1b) Crear la suscripción y mandar al cliente al checkout de Mercado Pago
+// ---------------------------------------------------------------------------
+app.get('/suscribirse/iniciar', async (req, res) => {
+  const email = (req.query.email || '').trim();
+  if (!email || !email.includes('@')) {
+    return res.redirect('/suscribirse?error=1');
+  }
+
   try {
     const body = {
       reason: SUBSCRIPTION_NAME,
@@ -56,6 +103,8 @@ app.get('/suscribirse', async (req, res) => {
       back_url: BACK_URL_SUCCESS,
       notification_url: `${PUBLIC_URL}/webhook/mercadopago`,
       external_reference: `club-${Date.now()}`,
+      payer_email: email,
+      status: 'pending',
     };
 
     const mpRes = await fetch('https://api.mercadopago.com/preapproval', {
@@ -70,7 +119,7 @@ app.get('/suscribirse', async (req, res) => {
     const data = await mpRes.json();
 
     if (!mpRes.ok || !data.init_point) {
-      console.error('Error creando preapproval en Mercado Pago:', data);
+      console.error('Error creando preapproval en Mercado Pago:', mpRes.status, data);
       return res
         .status(500)
         .send('No pudimos iniciar la suscripción en este momento. Probá de nuevo en unos minutos.');
@@ -78,7 +127,7 @@ app.get('/suscribirse', async (req, res) => {
 
     res.redirect(302, data.init_point);
   } catch (err) {
-    console.error('Error inesperado en /suscribirse:', err);
+    console.error('Error inesperado en /suscribirse/iniciar:', err);
     res.status(500).send('Error inesperado. Probá de nuevo en unos minutos.');
   }
 });

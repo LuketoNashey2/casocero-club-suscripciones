@@ -1,0 +1,16 @@
+{
+  "name": "casocero-club-suscripciones",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Backend que conecta Mercado Pago (Suscripciones) con Shopify para el Club de Investigadores de Caso Cero.",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}
